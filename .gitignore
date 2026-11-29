@@ -1,3 +1,6 @@
 node_modules/
 platforms/
 plugins/
+# signing credentials (kept local, uploaded to GitHub Secrets)
+signing/
+*.keystore
