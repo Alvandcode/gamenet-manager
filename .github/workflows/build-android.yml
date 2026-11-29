@@ -52,13 +52,34 @@ jobs:
       - name: Add Android platform
         run: npx cordova platform add android@13
 
-      - name: Build Debug APK
-        run: npx cordova build android
+      - name: Prepare signing config (stable keystore)
+        env:
+          ALVAND_KEYSTORE: ${{ secrets.ALVAND_KEYSTORE }}
+          ALVAND_KEYSTORE_PASSWORD: ${{ secrets.ALVAND_KEYSTORE_PASSWORD }}
+          ALVAND_KEY_ALIAS: ${{ secrets.ALVAND_KEY_ALIAS }}
+        run: |
+          mkdir -p signing
+          printf '%s' "$ALVAND_KEYSTORE" | base64 -d > signing/alvand-manager.keystore
+          cat > build.json <<EOF
+          {
+            "android": {
+              "release": {
+                "keystore": "signing/alvand-manager.keystore",
+                "storePassword": "$ALVAND_KEYSTORE_PASSWORD",
+                "alias": "$ALVAND_KEY_ALIAS",
+                "password": "$ALVAND_KEYSTORE_PASSWORD"
+              }
+            }
+          }
+          EOF
+
+      - name: Build signed Release APK
+        run: npx cordova build android --release
 
       - name: Verify APK
         run: |
-          ls -lh platforms/android/app/build/outputs/apk/debug/
-          test -f platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh platforms/android/app/build/outputs/apk/release/
+          test -f platforms/android/app/build/outputs/apk/release/app-release.apk
 
       - name: Create GitHub Release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')
@@ -72,8 +93,8 @@ jobs:
             نسخه جدید برنامه مدیریت گیم‌نت الوند.
 
             ### فایل نصب
-            `app-debug.apk`
+            `app-release.apk`
 
             این نسخه به صورت خودکار توسط GitHub Actions ساخته شده است.
-          files: platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          files: platforms/android/app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
