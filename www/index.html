@@ -681,7 +681,7 @@
                 <div style="display:flex; gap:12px; flex-wrap:wrap;">
                     <button class="glass-btn glass-btn-success" onclick="exportBackup()">&#11015; دریافت فایل پشتیبان (JSON)</button>
                     <button class="glass-btn" onclick="document.getElementById('backupFileInput').click()">&#11014; بازیابی از فایل پشتیبان</button>
-                    <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none" onchange="importBackup(event)">
+                    <input type="file" id="backupFileInput"  style="display:none" onchange="importBackup(event)">
                 </div>
             </div>
         </section>
@@ -2556,32 +2556,80 @@
     }
 
     // ========== Backup / Restore ==========
+    // نوشتن فایل متنی با cordova-plugin-file (مسیر + پوشه اختیاری)
+    function backupWriteFile(rootUrl, dirName, fname, json, cb){
+        window.resolveLocalFileSystemURL(rootUrl, root=>{
+            const proceed = dir => {
+                dir.getFile(fname, {create:true}, fileEntry=>{
+                    fileEntry.createWriter(writer=>{
+                        writer.onwriteend=()=>cb(null, fileEntry.fullPath || fname);
+                        writer.onerror=()=>cb('خطا در نوشتن فایل');
+                        writer.write(json);
+                    }, ()=>cb('خطا در ساخت FileWriter'));
+                }, ()=>cb('خطا در ساخت فایل'));
+            };
+            if(dirName){
+                root.getDirectory(dirName, {create:true}, proceed, ()=>cb('خطا در ساخت پوشه'));
+            } else proceed(root);
+        }, ()=>cb('مسیر در دسترس نیست'));
+    }
+
     function exportBackup(){
         let data={ app:'gamenet-manager-alvand', version:APP_VERSION, exportedAt:new Date().toISOString(), clients, tariffs, sessions, reservations };
-        let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+        let json=JSON.stringify(data,null,2);
         let fname='gamenet-backup-'+localDateStr()+'.json';
-        let finishDownload=()=>{
-            let a=document.createElement('a');
-            a.href=URL.createObjectURL(blob);
-            a.download=fname;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            URL.revokeObjectURL(a.href);
-            showToast('فایل پشتیبان دانلود شد','success');
-        };
-        // در WebView اندروید دانلود blob ممکن است بی‌صدا شکست بخورد؛ اگر اشتراک فایل موجود است از آن استفاده کن
-        let file=null;
-        try{ file=new File([blob], fname, {type:'application/json'}); }catch(e){}
-        if(file && navigator.canShare && navigator.canShare({files:[file]})){
-            navigator.share({files:[file], title:'پشتیبان گیم‌نت'}).then(()=>{
-                showToast('فایل پشتیبان آماده ارسال شد','success');
-            }).catch(err=>{
-                if(err && err.name==='AbortError') return;
-                finishDownload();
-            });
+        let done=false;
+        const finish=(msg,ok)=>{ if(done) return; done=true; showToast(msg, ok?'success':'error'); };
+
+        function blobDownload(){
+            try{
+                let blob=new Blob([json],{type:'application/json'});
+                let a=document.createElement('a');
+                a.href=URL.createObjectURL(blob);
+                a.download=fname;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+                finish('فایل پشتیبان دانلود شد','success');
+            }catch(e){ finish('خروجی گرفتن ناموفق بود','error'); }
+        }
+
+        function shareOrDownload(){
+            // در WebView اندروید share فایل پشتیبانی نمی‌شود؛ در مرورگر تست می‌کنیم
+            try{
+                let blob=new Blob([json],{type:'application/json'});
+                let file=new File([blob], fname, {type:'application/json'});
+                if(navigator.canShare && navigator.canShare({files:[file]})){
+                    navigator.share({files:[file], title:'پشتیبان گیم‌نت'}).then(()=>{
+                        finish('فایل پشتیبان آماده ارسال شد','success');
+                    }).catch(err=>{
+                        if(err && err.name==='AbortError') return;
+                        blobDownload();
+                    });
+                } else blobDownload();
+            }catch(e){ blobDownload(); }
+        }
+
+        // روش اصلی در اندروید: نوشتن مستقیم فایل با cordova-plugin-file
+        if(window.cordova && window.resolveLocalFileSystemURL && window.cordova.file){
+            const candidates=[
+                [window.cordova.file.externalRootDirectory, 'Download', 'Download/'+fname],
+                [window.cordova.file.externalDataDirectory, '', 'external files/'+fname],
+                [window.cordova.file.dataDirectory, '', 'app data/'+fname]
+            ];
+            let i=0;
+            (function next(){
+                if(i>=candidates.length){ shareOrDownload(); return; }
+                let [root,dir,where]=candidates[i++];
+                if(!root){ next(); return; }
+                backupWriteFile(root, dir, fname, json, (err)=>{
+                    if(err) next();
+                    else finish('پشتیبان ذخیره شد در: '+where,'success');
+                });
+            })();
         } else {
-            finishDownload();
+            shareOrDownload();
         }
     }
     function importBackup(ev){
@@ -2591,22 +2639,31 @@
         reader.onload=()=>{
             try{
                 let data=JSON.parse(reader.result);
-                if(!Array.isArray(data.clients)||!Array.isArray(data.sessions)||!Array.isArray(data.reservations||[])) throw new Error('bad backup');
-                if(data.tariffs && typeof data.tariffs!=='object') throw new Error('bad tariffs');
-                if(!confirm('همه داده‌های فعلی با فایل پشتیبان جایگزین شود؟')) return;
-                saveJSON('alvand_clients', data.clients);
-                saveJSON('alvand_sessions', data.sessions);
+                let clients=Array.isArray(data.clients)?data.clients:null;
+                let sessions=Array.isArray(data.sessions)?data.sessions:null;
+                let reservations=(data.reservations==null)?[]:(Array.isArray(data.reservations)?data.reservations:null);
+                if(!clients||!sessions||reservations===null) throw new Error('ساختار فایل ناقص است');
+                if(data.tariffs && (typeof data.tariffs!=='object'||Array.isArray(data.tariffs))) throw new Error('تعرفه‌ها نامعتبرند');
+                if(!confirm('همه داده‌های فعلی با فایل پشتیبان جایگزین شود؟ (کلاینت‌ها: '+clients.length+' - سشن‌ها: '+sessions.length+' - رزروها: '+reservations.length+')')) { ev.target.value=''; return; }
+                if(!saveJSON('alvand_clients',clients) || !saveJSON('alvand_sessions',sessions)){
+                    showToast('فضای حافظه دستگاه کافی نیست','error');
+                    ev.target.value=''; return;
+                }
                 saveJSON('alvand_tariffs', data.tariffs||{single:15000,double:25000,extra:8000});
-                saveJSON('alvand_reservations', data.reservations||[]);
+                saveJSON('alvand_reservations', reservations);
                 showToast('بازیابی انجام شد - صفحه بازنشانی می‌شود','success');
                 setTimeout(()=>location.reload(),800);
             }catch(e){
                 console.error(e);
-                showToast('فایل پشتیبان معتبر نیست','error');
+                showToast('فایل پشتیبان معتبر نیست: '+(e && e.message ? e.message : 'فرمت نامشخص'),'error');
             }
+            ev.target.value='';
+        };
+        reader.onerror=()=>{
+            showToast('خواندن فایل ناموفق بود','error');
+            ev.target.value='';
         };
         reader.readAsText(file);
-        ev.target.value='';
     }
 
 </script>

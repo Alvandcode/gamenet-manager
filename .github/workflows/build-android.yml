@@ -52,6 +52,9 @@ jobs:
       - name: Add Android platform
         run: npx cordova platform add android@13
 
+      - name: Install file plugin
+        run: npx cordova plugin add cordova-plugin-file@8
+
       - name: Prepare signing config (stable keystore)
         env:
           ALVAND_KEYSTORE: ${{ secrets.ALVAND_KEYSTORE }}
