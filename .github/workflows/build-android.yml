@@ -64,6 +64,7 @@ jobs:
           {
             "android": {
               "release": {
+                "packageType": "apk",
                 "keystore": "signing/alvand-manager.keystore",
                 "storePassword": "$ALVAND_KEYSTORE_PASSWORD",
                 "alias": "$ALVAND_KEY_ALIAS",
