@@ -74,7 +74,7 @@ jobs:
           EOF
 
       - name: Build signed Release APK
-        run: npx cordova build android --release
+        run: npx cordova build android --release --packageType=apk
 
       - name: Verify APK
         run: |
